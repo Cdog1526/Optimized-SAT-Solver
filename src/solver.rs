@@ -1,15 +1,19 @@
-use crate::cnf::{Assignment, Formula, Literal, Value, lit_index};
+use crate::{cnf::{Assignment, Formula, Literal, Value, lit_index}, heuristic::Heuristic};
+use ordered_float::OrderedFloat;
 
 pub struct Solver {
     formula: Formula,
     watchlist: Vec<Vec<usize>>, // Stores clause indices
+    heuristic: Heuristic
 }
 
 impl Solver {
     pub fn new(formula: Formula) -> Self {
+        let heuristic = Heuristic::new(&formula); 
         let mut solver = Self {
             watchlist: Vec::new(),
             formula,
+            heuristic
         };
         solver.build_watchlist();
         solver
@@ -20,11 +24,18 @@ impl Solver {
             return false;
         }
 
-        let i = match self.pick_next(assignment, start) {
-            Some(var) => var,
+        if let Some(lit) = recent {
+            self.heuristic.update_polars(lit);
+        }
+
+        let (i, pol) = match self.pick_next(assignment, start) {
+            Some((var, pol)) => (var, pol),
             None => return true,
         };
-        for var in [i as Literal, -(i as Literal)]{
+
+        let pol_change = if pol { 1 } else { -1 };
+
+        for var in [i as Literal * pol_change, -(i as Literal) * pol_change]{
             let mut next = assignment.clone();
             next.assign_literal(var);
 
@@ -32,7 +43,7 @@ impl Solver {
                 println!("Assigned {}, current assignment is {:?}", var, next);
             }
 
-            if self.dpll(&mut next, Some(- var), &(i+1), debug) {
+            if self.dpll(&mut next, Some(var), &(i+1), debug) {
                 *assignment = next;
                 return true;
             }
@@ -44,7 +55,7 @@ impl Solver {
     fn unit_propagate(&mut self, assignment: &mut Assignment, recent: Option<Literal>, debug: bool) -> bool {
         let mut queue = Vec::new();
         if let Some(l) = recent {
-            queue.push(l);
+            queue.push(-l);
         }
 
         while let Some(lit) = queue.pop() {
@@ -79,6 +90,7 @@ impl Solver {
                         if debug {
                             println!("Backtracking... ");
                         }
+                        self.heuristic.conflict(clause.clone());
                         return false;
                     } else if unassigned_lits.len() == 1 {
                         let unit_lit = *unassigned_lits[0];
@@ -102,15 +114,23 @@ impl Solver {
         true
     }
 
-    fn pick_next(&self, assignment: &Assignment, start: &usize) -> Option<usize> {
-        let mut i = *start;
-        while i <= self.formula.num_vars {
-            if assignment.values[i] == Value::Unassigned {
-                return Some(i);
-            }
-            i += 1;
-        }
-        None
+    fn pick_next(&self, assignment: &Assignment, start: &usize) -> Option<(usize, bool)> {
+        // let mut i = *start;
+        // while i <= self.formula.num_vars {
+        //     if assignment.values[i] == Value::Unassigned {
+        //         return Some(i);
+        //     }
+        //     i += 1;
+        // }
+        // None
+        (*assignment).values.iter()
+            .enumerate()
+            .map(|(i, &v1)| (i, v1, self.heuristic.activity[i], self.heuristic.polarity[i]))
+            .filter(|(_, v1, _, _)| *v1 == Value::Unassigned)
+            .max_by_key(|&(_, _, v2, _)| OrderedFloat(v2))
+            .map(|(i, _, _, v3)| (i, v3))
+
+        // I'm really proud of this lol it's so efficient
     }
 
     // fn build_indexes(formula: &Formula) -> Vec<Vec<usize>> {
@@ -134,12 +154,12 @@ impl Solver {
     //     indexes
     // }
     fn build_watchlist(&mut self) {
-        let max_lit = self.formula.clauses.iter()
-            .flat_map(|clause| clause.lits.iter().map(|&lit| lit.unsigned_abs() as usize))
-            .max()
-            .unwrap_or(0) * 2 + 2;
+        // let max_lit = self.formula.clauses.iter()
+        //     .flat_map(|clause| clause.lits.iter().map(|&lit| lit.unsigned_abs() as usize))
+        //     .max()
+        //     .unwrap_or(0) * 2 + 2;
 
-        self.watchlist = vec![Vec::new(); max_lit];
+        self.watchlist = vec![Vec::new(); self.formula.num_vars + 1];
 
         for (clause_idx, clause) in self.formula.clauses.iter().enumerate() {
             self.watchlist[clause.watch1].push(clause_idx);

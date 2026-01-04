@@ -1,6 +1,7 @@
 mod cnf;
 mod solver;
 mod util;
+mod heuristic;
 
 use clap::Parser;
 
