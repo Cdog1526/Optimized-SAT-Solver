@@ -1,7 +1,38 @@
 pub type Literal = i32;
 
-pub type Clause = Vec<Literal>;
+#[derive(Clone)]
+pub struct Clause {
+    pub lits: Vec<Literal>,
+    pub watch1: usize, // index into lits
+    pub watch2: Option<usize>, // None for unit clauses
+}
 
+impl Clause {
+    pub fn new(lits: Vec<Literal>) -> Result<Self, &'static str> {
+        if lits.is_empty() {
+            return Err("Clause cannot be empty");
+        }
+        let watch1 = lit_index(lits[0]);
+        // For unit clauses, watch2 will be None
+        let watch2 = if lits.len() > 1 {
+            Some(lit_index(lits[1]))
+        } else {
+            None
+        };
+        Ok(Self {
+            lits,
+            watch1,
+            watch2,
+        })
+    }
+}
+
+pub fn lit_index(lit: Literal) -> usize {
+    let v = lit.abs() as usize;
+    if lit > 0 { 2 * v } else { 2 * v + 1 }
+}
+
+#[derive(Clone)]
 pub struct Formula {
     pub clauses: Vec<Clause>,
     pub num_vars: usize
@@ -96,7 +127,10 @@ impl Formula{
                     clause.push(lit);
                 }
                 if !clause.is_empty() {
-                    clauses.push(clause);
+                    let watched_clause = Clause::new(clause.clone()).unwrap_or_else(|e| {
+                        panic!("Invalid clause structure: {}", e);
+                    });
+                    clauses.push(watched_clause);
                 }
             }
         }
@@ -107,7 +141,7 @@ impl Formula{
     pub fn check_assignment(&self, assignment: &Assignment ) -> bool {
         for clause in &self.clauses {
             let mut clause_satisfied = false;
-            for &lit in clause {
+            for &lit in &clause.lits {
                 let lit_value = assignment.literal_value(lit);
                 match lit_value {
                     Value::True => {

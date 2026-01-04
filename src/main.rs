@@ -2,21 +2,90 @@ mod cnf;
 mod solver;
 mod util;
 
+use clap::Parser;
+
 use crate::cnf::{Formula, Assignment};
 use crate::solver::Solver;
-use crate::util::time;
+
+#[derive(Parser, Debug)]
+#[command(author, version, about, long_about = None)]
+struct Args {
+    #[arg(short = 't', long)]
+    test: Option<String>,
+    
+    #[arg(short = 'd', long, default_value_t = false)]
+    debug: bool,
+    
+    #[arg(short, default_value_t = false)]
+    all: bool,
+}
 
 fn main() {
-    let formula = Formula::from_dimacs("SATs/example.cnf");
-    let solve = Solver::new(&formula);
-    let mut assignment = Assignment::new(formula.num_vars);
+    let args = Args::parse();
+    
+    if args.all || args.test.is_none() {
+        run_all_tests(args.debug);
+    } else if let Some(test_name) = args.test {
+        run_single_test(&test_name, args.debug);
+    }
+}
 
-    if time("DPLL", || solve.dpll(&mut assignment, None, &1)) {
+fn run_single_test(test_name: &str, debug: bool) {
+    let test_path = format!("SATs/{}.cnf", test_name);
+    if !std::path::Path::new(&test_path).exists() {
+        eprintln!("Error: Test file '{}' not found", test_path);
+        std::process::exit(1);
+    }
+    
+    let formula = Formula::from_dimacs(&test_path);
+    let mut solve = Solver::new(formula.clone());
+    let mut assignment = Assignment::new(formula.num_vars);
+    
+    if debug {
+        println!("Running test: {}", test_name);
+    }
+    
+    let result = util::time(test_name, || {solve.dpll(&mut assignment, None, &1, debug)});
+    
+    if result {
         println!("SAT");
         print_assignment(&assignment);
         assert!(formula.check_assignment(&assignment));
     } else {
         println!("UNSAT");
+    }
+}
+
+fn run_all_tests(debug: bool) {
+    let test_dir = "SATs";
+    let mut test_files = Vec::new();
+    
+    if let Ok(entries) = std::fs::read_dir(test_dir) {
+        for entry in entries {
+            if let Ok(entry) = entry {
+                if let Some(ext) = entry.path().extension() {
+                    if ext == "cnf" {
+                        if let Some(stem) = entry.path().file_stem() {
+                            if let Some(name) = stem.to_str() {
+                                test_files.push(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    if test_files.is_empty() {
+        eprintln!("No test files found in {}/ directory", test_dir);
+        return;
+    }
+    
+    test_files.sort();
+    
+    for test in test_files {
+        println!("\n--- Running test: {} ---", test);
+        run_single_test(&test, debug);
     }
 }
 

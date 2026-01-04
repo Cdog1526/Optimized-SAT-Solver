@@ -1,21 +1,22 @@
-use crate::cnf::{Formula, Assignment, Literal, Value};
+use crate::cnf::{Assignment, Formula, Literal, Value, lit_index};
 
-pub struct Solver<'a> {
-    formula: &'a Formula,
-    indexes: Vec<Vec<usize>>,
+pub struct Solver {
+    formula: Formula,
+    watchlist: Vec<Vec<usize>>, // Stores clause indices
 }
 
-impl<'a> Solver<'a> {
-    pub fn new(formula: &'a Formula) -> Self {
-        let indexes = Solver::build_indexes(formula);
-        Self {
+impl Solver {
+    pub fn new(formula: Formula) -> Self {
+        let mut solver = Self {
+            watchlist: Vec::new(),
             formula,
-            indexes,
-        }
+        };
+        solver.build_watchlist();
+        solver
     }
 
-    pub fn dpll(&self, assignment: &mut Assignment, recent: Option<Literal>, start: &usize) -> bool {
-        if !self.unit_propagate(assignment, recent) {
+    pub fn dpll(&mut self, assignment: &mut Assignment, recent: Option<Literal>, start: &usize, debug: bool) -> bool {
+        if !self.unit_propagate(assignment, recent, debug) {
             return false;
         }
 
@@ -27,7 +28,11 @@ impl<'a> Solver<'a> {
             let mut next = assignment.clone();
             next.assign_literal(var);
 
-            if self.dpll(&mut next, Some(var), &(i+1)) {
+            if debug {
+                println!("Assigned {}, current assignment is {:?}", var, next);
+            }
+
+            if self.dpll(&mut next, Some(- var), &(i+1), debug) {
                 *assignment = next;
                 return true;
             }
@@ -36,54 +41,63 @@ impl<'a> Solver<'a> {
         false
     }
 
-    fn unit_propagate(&self, assignment: &mut Assignment, recent: Option<Literal>) -> bool {
+    fn unit_propagate(&mut self, assignment: &mut Assignment, recent: Option<Literal>, debug: bool) -> bool {
         let mut queue = Vec::new();
         if let Some(l) = recent {
             queue.push(l);
         }
-        while let Some(lit) = queue.pop(){
+
+        while let Some(lit) = queue.pop() {
             assert!(lit != 0);
-            for ind in &self.indexes[lit.abs() as usize] {
-                let clause = &self.formula.clauses[*ind];
-                let mut unassigned_lit = None;
-                let mut clause_satisfied = false;
-                let mut no_unassigned = true;
+            let index = lit_index(lit) as usize;
+            
+            let watching_clauses = std::mem::take(&mut self.watchlist[index]);
+            if debug {
+                println!("Unit propagation: all clauses watching this variable: {:?}", watching_clauses);
+            }
+            for &clause_idx in &watching_clauses {
+                let clause = &mut self.formula.clauses[clause_idx];
                 
-                for &lit in clause {
-                    let lit_value = assignment.literal_value(lit);
-                    
-                    match lit_value {
-                        Value::True => {
-                            clause_satisfied = true;
-                            break;
+                if clause.lits.iter().any(|&l| assignment.literal_value(l) == Value::True) {
+                    continue;
+                }
+                
+                // Try to find a new literal to watch
+                if let Some(&new_lit) = clause.lits.iter()
+                    .filter(|&&l| l != lit && l != -lit) // Don't re-watch the same literals
+                    .find(|&&l| assignment.literal_value(l) != Value::False)
+                {
+                    let new_watch_idx = lit_index(new_lit) as usize;
+                    self.watchlist[new_watch_idx].push(clause_idx);
+                } else {
+                    // No unassigned literals found, check for conflict or unit clause
+                    let unassigned_lits: Vec<_> = clause.lits.iter()
+                        .filter(|&&l| assignment.literal_value(l) == Value::Unassigned)
+                        .collect();
+                        
+                    if unassigned_lits.is_empty() {
+                        if debug {
+                            println!("Backtracking... ");
                         }
-                        Value::Unassigned => {
-                            no_unassigned = false;
-                            if unassigned_lit.is_some() {
-                                unassigned_lit = None;
-                                break;
-                            }
-                            unassigned_lit = Some(lit);
-                            
-                        }
-                        Value::False => {
-                            // Continue checking
+                        return false;
+                    } else if unassigned_lits.len() == 1 {
+                        let unit_lit = *unassigned_lits[0];
+                        assignment.assign_literal(unit_lit);
+                        queue.push(unit_lit);
+                        if debug {
+                            println!("Unit propogation: assigned lit {} ", unit_lit);
                         }
                     }
                 }
-                
-                // If clause is not satisfied and has exactly one unassigned literal
-                if !clause_satisfied && unassigned_lit.is_some() {
-                    let unit_lit = unassigned_lit.unwrap();
-                    assignment.assign_literal(unit_lit);
-                    queue.push(unit_lit);
-                }
-
-                if !clause_satisfied && no_unassigned {
-                    // All literals are false
-                    return false;
-                }
             }
+            
+            let lit_index = lit_index(lit) as usize;
+            let clauses_to_add: Vec<_> = watching_clauses
+                .into_iter()
+                .filter(|&clause_idx| !self.watchlist[lit_index].contains(&clause_idx))
+                .collect();
+            // Then extend in a separate operation
+            self.watchlist[index].extend(clauses_to_add);
         }
         true
     }
@@ -99,25 +113,41 @@ impl<'a> Solver<'a> {
         None
     }
 
-    fn build_indexes(formula: &Formula) -> Vec<Vec<usize>> {
-        // Find the maximum variable value to determine array size
-        let max_var = formula.clauses.iter()
-            .flat_map(|clause| clause.iter())
-            .map(|lit| lit.abs())
+    // fn build_indexes(formula: &Formula) -> Vec<Vec<usize>> {
+    //     // Find the maximum variable value to determine array size
+    //     let max_var = formula.clauses.iter()
+    //         .flat_map(|clause| clause.iter())
+    //         .map(|lit| lit.abs())
+    //         .max()
+    //         .unwrap_or(0);
+        
+    //     // Initialize with empty vectors for each variable (1-indexed)
+    //     let mut indexes: Vec<Vec<usize>> = vec![Vec::new(); (max_var + 1) as usize];
+        
+    //     // Map each variable to the clauses it appears in
+    //     for (clause_idx, clause) in formula.clauses.iter().enumerate() {
+    //         for &lit in clause {
+    //             indexes[lit.abs() as usize].push(clause_idx);
+    //         }
+    //     }
+        
+    //     indexes
+    // }
+    fn build_watchlist(&mut self) {
+        let max_lit = self.formula.clauses.iter()
+            .flat_map(|clause| clause.lits.iter().map(|&lit| lit.unsigned_abs() as usize))
             .max()
-            .unwrap_or(0);
-        
-        // Initialize with empty vectors for each variable (1-indexed)
-        let mut indexes: Vec<Vec<usize>> = vec![Vec::new(); (max_var + 1) as usize];
-        
-        // Map each variable to the clauses it appears in
-        for (clause_idx, clause) in formula.clauses.iter().enumerate() {
-            for &lit in clause {
-                indexes[lit.abs() as usize].push(clause_idx);
+            .unwrap_or(0) * 2 + 2;
+
+        self.watchlist = vec![Vec::new(); max_lit];
+
+        for (clause_idx, clause) in self.formula.clauses.iter().enumerate() {
+            self.watchlist[clause.watch1].push(clause_idx);
+            if let Some(watch2) = clause.watch2 {
+                self.watchlist[watch2].push(clause_idx);
             }
         }
-        
-        indexes
+
     }
 }
 

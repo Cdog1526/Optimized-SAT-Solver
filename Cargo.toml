@@ -1,6 +1,8 @@
 [package]
 name = "sat-solver"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 
 [dependencies]
+clap = { version = "4.3.24", features = ["derive"]  }
+clap_derive = "4.4"
