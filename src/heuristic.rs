@@ -10,8 +10,8 @@ pub struct Heuristic {
 
 impl Heuristic {
     pub fn new(formula: &Formula) -> Self {
-        let polarity = vec![false; formula.num_vars + 1];
-        let activity = Heuristic::build_starter_heuristics(formula);
+        let (activity ,polarity) = Heuristic::build_starter_heuristics(formula);
+        // OLD VERSION for testing let polarity = vec![false;formula.num_vars + 1];
         Self {
             polarity,
             activity,
@@ -25,22 +25,10 @@ impl Heuristic {
         self.activity.iter_mut().for_each(|val| *val = *val * DECAY);
 
         let size_factor = 2.0f64.powf(-(clause.lits.len() as f64));
-        clause.lits.iter().for_each(|lit| self.activity[(*lit).abs() as usize] += (self.bump * size_factor));
+        clause.lits.iter().for_each(|lit| self.activity[(*lit).abs() as usize] += self.bump * size_factor);
 
         //alternate decay option
         //self.bump /= DECAY;
-    }
-
-    pub fn highest(&self) -> (usize, bool) {
-        let mut highest = 0;
-        let mut max = self.activity[0];
-        for (i, &val) in self.activity.iter().enumerate().skip(1) {
-            if val > max {
-                max = val;
-                highest = i;
-            }
-        }
-        (highest, self.polarity[highest])
     }
 
     pub fn update_polars(&mut self, lit: Literal){
@@ -51,13 +39,19 @@ impl Heuristic {
         }
     }
 
-    fn build_starter_heuristics(formula: &Formula) -> Vec<f64> {
+    fn build_starter_heuristics(formula: &Formula) -> (Vec<f64>, Vec<bool>) {
         let mut heuristics = vec![0.0f64; formula.num_vars + 1];
+        let mut polarities = vec![0i32; formula.num_vars + 1];
         for clause in &formula.clauses {
             let size_factor = 2.0f64.powf(-(clause.lits.len() as f64));
-            clause.lits.iter().for_each(|lit| heuristics[(*lit).abs() as usize] += size_factor);
+            clause.lits.iter().for_each(|lit| {
+                let abs_lit = lit.abs() as usize;
+                heuristics[abs_lit] += size_factor;
+                polarities[abs_lit] += if *lit > 0 { 1 } else { -1 };});
         }
-        heuristics
+        
+
+        (heuristics, polarities.iter().map(|count| *count > 0).collect())
     }
 
 

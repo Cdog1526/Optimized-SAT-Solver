@@ -46,14 +46,26 @@ fn run_single_test(test_name: &str, debug: bool) {
         println!("Running test: {}", test_name);
     }
     
-    let result = util::time(test_name, || {solve.dpll(&mut assignment, None, &1, debug)});
-    
+    let result = util::time(test_name, || {solve.dpll(&mut assignment, None, debug)});
+
     if result {
         println!("SAT");
         print_assignment(&assignment);
         assert!(formula.check_assignment(&assignment));
     } else {
         println!("UNSAT");
+    }
+
+    if debug {
+        let stats = &solve.stats;
+        println!("Decisions: {}", stats.decisions);
+        println!("Conflicts: {}", stats.conflicts);
+        println!("Propagations: {}", stats.propagations);
+        println!("Backtracks: {}", stats.backtracks);
+        println!("Learned clauses: {}", stats.learned_clauses);
+        if let Some(start) = stats.start_time {
+            println!("Total time: {:?}", start.elapsed());
+        }
     }
 }
 

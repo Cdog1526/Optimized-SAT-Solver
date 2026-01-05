@@ -1,25 +1,34 @@
+use std::time::Instant;
+
 use crate::{cnf::{Assignment, Formula, Literal, Value, lit_index}, heuristic::Heuristic};
 use ordered_float::OrderedFloat;
 
 pub struct Solver {
     formula: Formula,
     watchlist: Vec<Vec<usize>>, // Stores clause indices
-    heuristic: Heuristic
+    heuristic: Heuristic,
+    pub stats: SolverStats
 }
 
 impl Solver {
     pub fn new(formula: Formula) -> Self {
         let heuristic = Heuristic::new(&formula); 
+        let stats = SolverStats {
+            start_time: Some(Instant::now()),
+            ..Default::default()
+        };
+
         let mut solver = Self {
             watchlist: Vec::new(),
             formula,
-            heuristic
+            heuristic,
+            stats
         };
         solver.build_watchlist();
         solver
     }
 
-    pub fn dpll(&mut self, assignment: &mut Assignment, recent: Option<Literal>, start: &usize, debug: bool) -> bool {
+    pub fn dpll(&mut self, assignment: &mut Assignment, recent: Option<Literal>, debug: bool) -> bool {
         if !self.unit_propagate(assignment, recent, debug) {
             return false;
         }
@@ -28,7 +37,7 @@ impl Solver {
             self.heuristic.update_polars(lit);
         }
 
-        let (i, pol) = match self.pick_next(assignment, start) {
+        let (i, pol) = match self.pick_next(assignment) {
             Some((var, pol)) => (var, pol),
             None => return true,
         };
@@ -40,10 +49,11 @@ impl Solver {
             next.assign_literal(var);
 
             if debug {
-                println!("Assigned {}, current assignment is {:?}", var, next);
+                println!("Assigned {}, current assignment is {:?}", var, &next.values[1..]);
             }
+            self.stats.decisions += 1;
 
-            if self.dpll(&mut next, Some(var), &(i+1), debug) {
+            if self.dpll(&mut next, Some(var), debug) {
                 *assignment = next;
                 return true;
             }
@@ -90,12 +100,15 @@ impl Solver {
                         if debug {
                             println!("Backtracking... ");
                         }
+                        self.stats.backtracks += 1;
+                        self.stats.conflicts += 1;
                         self.heuristic.conflict(clause.clone());
                         return false;
                     } else if unassigned_lits.len() == 1 {
                         let unit_lit = *unassigned_lits[0];
                         assignment.assign_literal(unit_lit);
                         queue.push(unit_lit);
+                        self.stats.propagations += 1;
                         if debug {
                             println!("Unit propogation: assigned lit {} ", unit_lit);
                         }
@@ -114,7 +127,7 @@ impl Solver {
         true
     }
 
-    fn pick_next(&self, assignment: &Assignment, start: &usize) -> Option<(usize, bool)> {
+    fn pick_next(&self, assignment: &Assignment) -> Option<(usize, bool)> {
         // let mut i = *start;
         // while i <= self.formula.num_vars {
         //     if assignment.values[i] == Value::Unassigned {
@@ -126,7 +139,7 @@ impl Solver {
         (*assignment).values.iter()
             .enumerate()
             .map(|(i, &v1)| (i, v1, self.heuristic.activity[i], self.heuristic.polarity[i]))
-            .filter(|(_, v1, _, _)| *v1 == Value::Unassigned)
+            .filter(|(i, v1, _, _)| *v1 == Value::Unassigned && *i != 0)
             .max_by_key(|&(_, _, v2, _)| OrderedFloat(v2))
             .map(|(i, _, _, v3)| (i, v3))
 
@@ -159,7 +172,7 @@ impl Solver {
         //     .max()
         //     .unwrap_or(0) * 2 + 2;
 
-        self.watchlist = vec![Vec::new(); self.formula.num_vars + 1];
+        self.watchlist = vec![Vec::new(); (self.formula.num_vars*2) + 1];
 
         for (clause_idx, clause) in self.formula.clauses.iter().enumerate() {
             self.watchlist[clause.watch1].push(clause_idx);
@@ -169,5 +182,15 @@ impl Solver {
         }
 
     }
+}
+
+#[derive(Default)]
+pub struct SolverStats {
+    pub decisions: u64,
+    pub conflicts: u64,
+    pub propagations: u64,
+    pub backtracks: u64,
+    pub learned_clauses: u64,
+    pub start_time: Option<std::time::Instant>,
 }
 

@@ -29,7 +29,7 @@ impl Clause {
 
 pub fn lit_index(lit: Literal) -> usize {
     let v = lit.abs() as usize;
-    if lit > 0 { 2 * v } else { 2 * v + 1 }
+    if lit > 0 { 2 * v } else { 2 * v - 1 }
 }
 
 #[derive(Clone)]
